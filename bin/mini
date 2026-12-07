@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# tmuxy plugin mini [on|off|toggle|sync|status] [pane]; also the hooks' sync.
+set -euo pipefail
+. "$(dirname "$0")/../lib/mini.sh"
+
+usage() {
+  cat <<'EOF2'
+Usage: tmuxy plugin mini [on|off|toggle|sync|status] [pane]
+
+Draw a pane at a smaller font: a 30x40 slot shows a 60x80 terminal (scale 0.5).
+
+  on [pane]       make the pane mini
+  off [pane]      back to full size
+  toggle [pane]   on or off (the pane menu's "Mini view"); the default command
+  sync            follow the slots' sizes, clean up what is gone
+  status [pane]   what is mini
+
+The pane is %N; the default is this one. Set the scale with
+  tmuxy plugin config mini scale 0.5      (0.25 to 1)
+EOF2
+}
+
+cmd=${1:-toggle}
+[ $# -eq 0 ] || shift
+case $cmd in
+  -h | --help | help) usage; exit 0 ;;
+esac
+
+if [ "$cmd" = sync ]; then
+  mini_socket "${1:-}"
+else
+  mini_socket
+fi
+pane=${1:-${TMUXY_TARGET_PANE:-${TMUX_PANE:-}}}
+
+case $cmd in
+  on | off | toggle)
+    [ -n "$pane" ] || die "which pane? give %N" 2
+    lock_take wait
+    trap lock_drop EXIT
+    "mini_$cmd" "$pane"
+    lock_drop
+    trap - EXIT
+    # a sync that came while we worked
+    if [ -e "$(lock_path).pending" ]; then rm -f "$(lock_path).pending"; "$0" sync "$MINI_SOCK"; fi
+    ;;
+  sync)
+    # A hook (it passes the socket) can fire many times at once: one runs,
+    # the rest leave a note that the running one picks up. Run by hand, sync
+    # waits its turn and is done when it returns.
+    if [ -n "${1:-}" ]; then lock_take try || exit 0; else lock_take wait; fi
+    trap lock_drop EXIT
+    while :; do
+      rm -f "$(lock_path).pending"
+      mini_sync
+      [ -e "$(lock_path).pending" ] || break
+    done
+    ;;
+  status) mini_status "${1:-}" ;;
+  *) usage >&2; exit 2 ;;
+esac

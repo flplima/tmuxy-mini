@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Plain bash tests: ./test/run. They run against a private tmux server on a
+# throwaway socket (tmux -L mini-test-$$) with no control client attached,
+# so raw tmux is fine here. The live sockets are never touched: TMUX, TMUX_PANE
+# and TMUX_BIN are cleared, and every command names the private socket.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+unset TMUX TMUX_PANE TMUX_BIN TMUXY_PLUGIN_CONTEXT_JSON TMUXY_TARGET_PANE
+
+real_tmux=$(command -v tmux) || { echo "tmux is not installed"; exit 1; }
+name=mini-test-$$
+tmp=$(cd "$(mktemp -d)" && pwd -P)
+sock=$tmp/sock
+# every raw `tmux` the plugin runs itself (not inside run-shell) is logged
+cat >"$tmp/tmux-logged" <<SH
+#!/bin/sh
+echo "\$*" >>"$tmp/raw.log"
+exec "$real_tmux" "\$@"
+SH
+chmod +x "$tmp/tmux-logged"
+
+T() { "$real_tmux" -S "$sock" "$@"; }
+cleanup() {
+  "$real_tmux" -S "$sock" kill-server 2>/dev/null
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fails=0
+check() { # name, got, want
+  if [ "$2" = "$3" ]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1"
+    echo "       got:  $2"
+    echo "       want: $3"
+    fails=$((fails + 1))
+  fi
+}
+# wait up to 5 s for a command to print what we want
+eventually() { # name, want, command...
+  local name=$1 want=$2 got i
+  shift 2
+  for i in $(seq 50); do
+    got=$("$@" 2>&1)
+    [ "$got" = "$want" ] && break
+    sleep 0.1
+  done
+  check "$name" "$got" "$want"
+}
+
+mini() { TMUXY_MINI_SOCKET=$sock TMUX_BIN="$tmp/tmux-logged" "$root/bin/mini" "$@" 2>&1; }
+size() { T display-message -p -t "$1" '#{pane_width}x#{pane_height}'; }
+wsize() { T display-message -p -t "$1" '#{window_width}x#{window_height}'; }
+all_hooks() { T show-hooks -g; T show-hooks -gw; }
+hooks() { all_hooks | grep -c '\[7300\]'; }
+panes() { T list-panes -a -F '#{pane_id}' | tr '\n' ' '; }
+
+# a server on a private socket: one window, 120x40, two panes
+T -f /dev/null new-session -d -s t -x 120 -y 40 'sh' || { echo "no tmux server"; exit 1; }
+T set -g remain-on-exit off
+T split-window -h -t %0 'sh'
+T resize-pane -t %0 -x 30
+check "the slot is 30x40" "$(size %0)" 30x40
+T send-keys -t %0 'echo MARK-$((20+22))' Enter
+eventually "the pane shows its marker" 1 sh -c "$real_tmux -S $sock capture-pane -p -t %0 | grep -c MARK-42"
+
+# user hooks, at other indexes, must survive everything
+T set-hook -g 'window-layout-changed[10]' 'set -g @user-a 1'
+T set-hook -g 'client-resized[7301]' 'set -g @user-b 1'
+T set-hook -g 'pane-exited[7299]' 'set -g @user-c 1'
+user_hooks() { all_hooks | grep -E 'user-[abc]' | sort; }
+before=$(user_hooks)
+check "three user hooks are set" "$(grep -c user- <<<"$before")" 3
+
+# --- on ---------------------------------------------------------------------
+: >"$tmp/raw.log"
+out=$(mini on %0)
+check "on: says so" "$(grep -c '^%0 is mini' <<<"$out")" 1
+s=$(T list-panes -a -F '#{pane_id} #{@tmuxy-pane-mirror}' | awk '$2 == "%0" { print $1 }')
+check "on: a stand-in mirrors %0" "$([[ $s =~ ^%[0-9]+$ ]] && [ "$s" != %0 ] && echo yes)" yes
+check "on: the stand-in has %0's slot" "$(size "$s")" 30x40
+check "on: the stand-in is in the first window" "$(T display-message -p -t "$s" '#{window_id}')" "$(T display-message -p -t %1 '#{window_id}')"
+h=$(T display-message -p -t %0 '#{window_id}')
+check "on: %0 is in another, hidden window" "$(T display-message -p -t %0 '#{@tmuxy-window-type}')" hidden
+check "on: that window is not the stand-in's" "$([ "$h" != "$(T display-message -p -t "$s" '#{window_id}')" ] && echo yes)" yes
+check "on: the window names its stand-in" "$(T display-message -p -t %0 '#{@tmuxy-mini-of}')" "$s"
+check "on: the window holds %0 alone" "$(T list-panes -t "$h" -F '#{pane_id}' | tr '\n' ' ')" '%0 '
+check "on: it is twice the slot" "$(wsize %0)" 60x80
+check "on: %0 keeps its marker" "$(T capture-pane -p -t %0 | grep -c MARK-42)" 1
+check "on: its neighbour is where it was" "$(size %1)" 89x40
+check "on: the five hooks are in" "$(hooks)" 5
+check "on: the user's hooks are untouched" "$(user_hooks)" "$before"
+check "on: again says it is mini already" "$(mini on %0 | grep -c 'already mini')" 1
+check "on: a stand-in cannot be made mini" "$(mini on "$s" | grep -c 'stand-in')" 1
+
+# --- a mutation never runs as a raw client ---------------------------------
+bad=$(awk '{ for (i = 1; i <= NF; i++) if ($i == "-S") { print $(i + 2); break } }' "$tmp/raw.log" |
+  grep -vxE 'run-shell|display-message|list-panes|list-windows|show-hooks|show-options' | sort -u | tr '\n' ' ')
+check "safety: only reads and run-shell ran raw" "$bad" ''
+check "safety: it did use run-shell" "$(grep -c 'run-shell' "$tmp/raw.log" | awk '{ print ($1 > 0) ? "yes" : "no" }')" yes
+
+# --- sync follows the slot ----------------------------------------------------
+T resize-pane -t "$s" -x 40
+eventually "a resize reaches the hidden window through the hooks" 80x80 wsize %0
+T resize-window -t @0 -y 30
+mini sync >/dev/null
+check "sync: the slot is 40x30" "$(size "$s")" 40x30
+check "sync: the hidden window follows it" "$(wsize %0)" 80x60
+mini sync >/dev/null
+check "sync: running it twice changes nothing" "$(wsize %0)" 80x60
+
+# the scale
+T resize-window -t @0 -y 40
+T resize-pane -t "$s" -x 30
+mini sync >/dev/null
+TMUXY_MINI_SCALE=0.25 mini on %1 >/dev/null
+s2=$(T list-panes -a -F '#{pane_id} #{@tmuxy-pane-mirror}' | awk '$2 == "%1" { print $1 }')
+check "scale 0.25: four times the slot" "$(wsize %1)" "$(echo "$(size "$s2")" | awk -Fx '{ print $1 * 4 "x" $2 * 4 }')"
+check "a scale out of range is refused" "$(TMUXY_MINI_SCALE=2 mini on %1)" "mini: scale '2' is not between 0.25 and 1"
+check "a non-number scale is refused" "$(TMUXY_MINI_SCALE=big mini on %1)" "mini: scale 'big' is not between 0.25 and 1"
+check "two minis, still five hooks" "$(hooks)" 5
+check "status names them" "$(mini status | grep -c ': mini, stand-in')" 2
+
+# --- off: a round trip keeps the id, the content and the slot -----------------
+check "toggle: turns it off" "$(mini toggle %1 | grep -c 'full size')" 1
+check "off: its stand-in is gone" "$(panes | grep -c "$s2 ")" 0
+check "off: the hooks stay for the other mini" "$(hooks)" 5
+check "off: %1 is not hidden" "$(T display-message -p -t %1 '#{@tmuxy-window-type}')" ''
+check "off: %1 is in the stand-in's window" "$(T display-message -p -t %1 '#{window_id}')" "$(T display-message -p -t "$s" '#{window_id}')"
+
+out=$(mini off %0)
+check "off: says so" "$(grep -c '^%0 is back' <<<"$out")" 1
+check "off: only the real panes are left" "$(panes)" '%0 %1 '
+check "off: %0 is in the first window again" "$(T display-message -p -t %0 '#{window_id}')" "$(T display-message -p -t %1 '#{window_id}')"
+check "off: %0 has its slot, 30x40" "$(size %0)" 30x40
+check "off: %0 has its content" "$(T capture-pane -p -t %0 | grep -c MARK-42)" 1
+check "off: one window is left" "$(T list-windows -a | wc -l | tr -d ' ')" 1
+check "off: the hooks are gone with the last mini" "$(hooks)" 0
+check "off: the user's hooks are untouched" "$(user_hooks)" "$before"
+check "off: no mini tags are left" "$(T list-panes -a -F '#{@tmuxy-pane-mirror}#{@tmuxy-mini-of}#{@tmuxy-window-type}' | tr -d '\n')" ''
+check "off: on a pane that is not mini" "$(mini off %0)" "mini: %0 is not mini"
+check "status when nothing is mini" "$(mini status | head -n 1)" "no mini panes"
+
+# --- the default pane and the action's -----------------------------------------
+TMUXY_TARGET_PANE=%0 mini toggle >/dev/null
+check "toggle takes the action's target pane" "$(T list-panes -a -F '#{@tmuxy-pane-mirror}' | grep -c '^%0$')" 1
+TMUXY_TARGET_PANE=%0 mini >/dev/null
+check "no verb is toggle: back off" "$(panes)" '%0 %1 '
+
+# --- GC, both ways -------------------------------------------------------------
+# the real pane goes: its stand-in is killed
+mini on %0 >/dev/null
+s=$(T list-panes -a -F '#{pane_id} #{@tmuxy-pane-mirror}' | awk '$2 == "%0" { print $1 }')
+T kill-pane -t %0
+eventually "gc: the stand-in of a dead pane goes (by the hooks)" '%1 ' panes
+eventually "gc: the last mini's hooks go too" 0 hooks
+
+# the stand-in goes: the hidden window and its pane are killed
+T split-window -h -t %1 'sh'
+mini on %1 >/dev/null
+s=$(T list-panes -a -F '#{pane_id} #{@tmuxy-pane-mirror}' | awk '$2 == "%1" { print $1 }')
+check "gc: the window is hidden" "$(T list-windows -a | wc -l | tr -d ' ')" 2
+T kill-pane -t "$s"
+eventually "gc: the hidden window and its pane go (by the hooks)" 1 sh -c "$real_tmux -S $sock list-windows -a | wc -l | tr -d ' '"
+mini sync >/dev/null
+check "gc: %1 went with its window" "$(panes | grep -c '%1 ')" 0
+eventually "gc: no hooks left" 0 hooks
+check "gc: the user's hooks are untouched" "$(user_hooks)" "$before"
+
+# --- the files ----------------------------------------------------------------
+timeout 1 sh "$root/bin/stand-in" >"$tmp/stand-in.out" 2>&1 </dev/null
+check "stand-in waits (killed by timeout, status 124) and prints nothing" "$? $(wc -c <"$tmp/stand-in.out" | tr -d ' ')" "124 0"
+check "no new-window anywhere in the code" "$(grep -rEn 'new-window|neww' bin lib | grep -vcE '^[^:]*:[0-9]+:[[:space:]]*#')" 0
+
+if [ "$fails" -gt 0 ]; then
+  echo "$fails failed"
+  exit 1
+fi
+echo "all passed"

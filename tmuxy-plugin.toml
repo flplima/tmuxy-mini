@@ -1,0 +1,29 @@
+[plugin]
+api = 1
+min_tmuxy = "0.1.12"
+name = "mini"
+version = "0.1.0"
+description = "Draw a pane at a smaller font: a 30x40 slot shows a 60x80 terminal"
+platforms = ["linux", "macos"]
+requires = ["tmux", "awk"]
+
+# A pane's "Mini view": on or off. tmuxy has no action without a surface, so
+# this one opens a 1-cell popup that closes as the command exits.
+[[actions]]
+id = "toggle"
+title = "Mini view"
+menu = "pane"
+surface = "popup"
+size = { width = 1, height = 1 }
+command = ["bin/mini", "toggle"]
+
+[[cli]]
+verb = "mini"
+description = "[on|off|toggle|sync|status] [pane]: draw a pane at a smaller font"
+command = ["bin/mini"]
+
+[[settings]]
+key = "scale"
+type = "string"
+default = "0.5"
+description = "Font scale of a mini pane, 0.25 to 1: 0.5 shows twice the columns and rows"
