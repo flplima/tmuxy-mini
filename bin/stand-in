@@ -1,7 +1,6 @@
 #!/bin/sh
 # What sits in a mini pane's slot: waits forever and prints nothing. tmuxy
 # draws the real pane over it (@tmuxy-pane-mirror). Keys that reach it
-# anyway are not echoed.
+# anyway are not echoed. A hangup (its pane closing) ends it.
 stty -echo 2>/dev/null
-trap '' HUP
 while :; do sleep 86400; done
