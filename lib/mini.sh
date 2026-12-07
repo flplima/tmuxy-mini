@@ -188,7 +188,7 @@ hooks_remove() {
 # --- on -------------------------------------------------------------------------
 
 mini_on() { # real pane
-  local n=$1 scale s h w win_id sess_id cols rows hcols hrows active out flag
+  local n=$1 scale s h idx win_id sess_id cols rows hcols hrows active out flag
   valid_pane "$n" || die "'$n' is not a pane id (%N)" 2
   scale=$(setting_scale)
   valid_scale "$scale" || die "scale '$scale' is not between 0.25 and 1" 2
@@ -209,32 +209,30 @@ mini_on() { # real pane
     die "could not split $n: $out"
   s=$(printf '%s\n' "$out" | tail -n 1)
   valid_pane "$s" || die "could not make the stand-in: $out"
-  out=$(tm_do breakp -d -P -F '#{window_id}' -s "$s" -n tmuxy-mini -t "$sess_id:") || {
+  # 2. one command list, so tmuxy never sees the new window untagged (it
+  #    would draw and size it as a tab for a moment): break the stand-in out
+  #    to a free index, tag that window hidden, tag the stand-in a mirror,
+  #    swap ($n goes into the hidden window, the stand-in takes its slot)
+  #    and size the hidden window to what the slot shows at this scale.
+  idx=$(tm list-windows -t "$sess_id" -F '#{window_index}' | sort -n | tail -n 1)
+  idx=$((idx + 1))
+  hcols=$(scaled "$cols" "$scale")
+  hrows=$(scaled "$rows" "$scale")
+  h="$sess_id:$idx"
+  out=$(tm_do breakp -d -s "$s" -n tmuxy-mini -t "$h" \; \
+    set-option -w -t "$h" @tmuxy-window-type hidden \; \
+    set-option -w -t "$h" @tmuxy-mini-of "$s" \; \
+    set-option -w -t "$h" @tmuxy-mini-scale "$scale" \; \
+    set-option -p -t "$s" @tmuxy-pane-mirror "$n" \; \
+    swap-pane -d -s "$n" -t "$s" \; \
+    resize-window -t "$h" -x "$hcols" -y "$hrows") || {
     tm_do kill-pane -t "$s" >/dev/null || true
-    die "could not move the stand-in out: $out"
+    die "could not move $n out: $out"
   }
-  h=$(printf '%s\n' "$out" | tail -n 1)
-  [[ $h =~ ^@[0-9]+$ ]] || {
-    tm_do kill-pane -t "$s" >/dev/null || true
-    die "could not move the stand-in out: $out"
-  }
-
-  # 2. tag, then swap: $n goes into the hidden window, the stand-in takes its slot.
-  tm_must set-option -w -t "$h" @tmuxy-window-type hidden
-  tm_must set-option -w -t "$h" @tmuxy-mini-of "$s"
-  tm_must set-option -w -t "$h" @tmuxy-mini-scale "$scale"
-  tm_must set-option -p -t "$s" @tmuxy-pane-mirror "$n"
-  tm_must swap-pane -d -s "$n" -t "$s"
   [ "$active" != 1 ] || tm_must select-pane -t "$s"
 
-  # 3. size the hidden window to what the slot shows at this scale
-  read -r w < <(pane_fmt "$s" '#{pane_width} #{pane_height}')
-  hcols=$(scaled "${w%% *}" "$scale")
-  hrows=$(scaled "${w##* }" "$scale")
-  tm_must resize-window -t "$h" -x "$hcols" -y "$hrows"
-
   hooks_install
-  echo "$n is mini: stand-in $s, ${hcols}x${hrows} behind ${w%% *}x${w##* }"
+  echo "$n is mini: stand-in $s, ${hcols}x${hrows} behind ${cols}x${rows}"
 }
 
 # --- off ------------------------------------------------------------------------
