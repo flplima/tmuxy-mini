@@ -58,7 +58,7 @@ hooks() { all_hooks | grep -c '\[7300\]'; }
 panes() { T list-panes -a -F '#{pane_id}' | tr '\n' ' '; }
 
 # a server on a private socket: one window, 120x40, two panes
-T -f /dev/null new-session -d -s t -x 120 -y 40 'sh' || { echo "no tmux server"; exit 1; }
+T -f /dev/null new-session -d -s t -c "$tmp" -x 120 -y 40 'sh' || { echo "no tmux server"; exit 1; }
 T set -g remain-on-exit off
 T split-window -h -t %0 'sh'
 T resize-pane -t %0 -x 30
@@ -76,11 +76,12 @@ check "three user hooks are set" "$(grep -c user- <<<"$before")" 3
 
 # --- on ---------------------------------------------------------------------
 : >"$tmp/raw.log"
-out=$(mini on %0)
+out=$(cd / && mini on %0)
 check "on: says so" "$(grep -c '^%0 is mini' <<<"$out")" 1
 s=$(T list-panes -a -F '#{pane_id} #{@tmuxy-pane-mirror}' | awk '$2 == "%0" { print $1 }')
 check "on: a stand-in mirrors %0" "$([[ $s =~ ^%[0-9]+$ ]] && [ "$s" != %0 ] && echo yes)" yes
 check "on: the stand-in has %0's slot" "$(size "$s")" 30x40
+check "on: the stand-in starts in %0's folder, not the caller's" "$(T display-message -p -t "$s" '#{pane_current_path}')" "$(T display-message -p -t %0 '#{pane_current_path}')"
 check "on: the stand-in is in the first window" "$(T display-message -p -t "$s" '#{window_id}')" "$(T display-message -p -t %1 '#{window_id}')"
 h=$(T display-message -p -t %0 '#{window_id}')
 check "on: %0 is in another, hidden window" "$(T display-message -p -t %0 '#{@tmuxy-window-type}')" hidden

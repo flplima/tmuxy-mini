@@ -205,7 +205,9 @@ mini_on() { # real pane
 
   # 1. the stand-in: split beside $n, then break it out into a window of its
   #    own. Never new-window: it crashes tmux 3.5a.
-  out=$(tm_do splitw -d "$flag" -P -F '#{pane_id}' -t "$n" -- "'$MINI_DIR/bin/stand-in'") ||
+  # It starts in $n's folder, so a tab named after the active pane's folder
+  # keeps its name once the stand-in is the active pane.
+  out=$(tm_do splitw -d "$flag" -c "$(pane_fmt "$n" '#{pane_current_path}')" -P -F '#{pane_id}' -t "$n" -- "'$MINI_DIR/bin/stand-in'") ||
     die "could not split $n: $out"
   s=$(printf '%s\n' "$out" | tail -n 1)
   valid_pane "$s" || die "could not make the stand-in: $out"
