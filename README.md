@@ -1,6 +1,6 @@
 # tmuxy-mini
 
-See twice as much of a pane, without making it bigger.
+Fit twice as much in a tmuxy pane
 
 ![Claude Code starts a NestJS server in a narrow pane on the right, and every log line wraps. Asked to turn on tmuxy mini, it redraws the same pane at half the font size: twice the columns and twice the rows in the same space.](https://github.com/flplima/tmuxy-mini/raw/98a7621788a878e7b87a1e212d3dff53ffd36439/demo.gif)
 
