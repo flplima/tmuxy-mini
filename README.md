@@ -6,12 +6,12 @@ Fit twice as much in a tmuxy pane
 
 ## install
 
+> [!NOTE]
+> This is a plugin for [tmuxy](https://github.com/flplima/tmuxy), a GUI for tmux.
+
 ```sh
 tmuxy plugin install flplima/tmuxy-mini
 ```
-
-> [!NOTE]
-> This is a plugin for [tmuxy](https://github.com/flplima/tmuxy), a GUI for tmux.
 
 ## use
 
