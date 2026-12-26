@@ -23,7 +23,7 @@ die() {
 # #{socket_path}), TMUXY_MINI_SOCKET, or the TMUX of the pane we run in.
 mini_socket() {
   local sock=${1:-${TMUXY_MINI_SOCKET:-}}
-  [ -n "$sock" ] || sock=${TMUX%%,*}
+  [ -n "$sock" ] || { sock=${TMUX:-}; sock=${sock%%,*}; }
   [ -n "$sock" ] || die "no tmux server: run it inside tmux, or give the socket" 4
   MINI_SOCK=$sock
   MINI_TMUX=${TMUX_BIN:-tmux} # the client for reads

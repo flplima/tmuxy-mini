@@ -176,6 +176,8 @@ check "gc: the user's hooks are untouched" "$(user_hooks)" "$before"
 ended=$(perl -e '$p = fork; if (!$p) { setpgrp; exec @ARGV } sleep 1; kill "-TERM", $p; waitpid $p, 0; print STDERR $? & 127' \
   sh -c 'exec sh "$1" >"$2" 2>&1 </dev/null' _ "$root/bin/stand-in" "$tmp/stand-in.out" 2>&1)
 check "stand-in waits (until killed, signal 15) and prints nothing" "$ended $(wc -c <"$tmp/stand-in.out" | tr -d ' ')" "15 0"
+check "outside tmux it says what is missing" "$("$root/bin/mini" status 2>&1; echo "$?")" "mini: no tmux server: run it inside tmux, or give the socket
+4"
 check "no new-window anywhere in the code" "$(grep -rEn 'new-window|neww' bin lib | grep -vcE '^[^:]*:[0-9]+:[[:space:]]*#')" 0
 
 if [ "$fails" -gt 0 ]; then
