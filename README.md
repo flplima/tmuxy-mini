@@ -6,13 +6,12 @@ See twice as much of a pane, without making it bigger.
 
 ## install
 
-With [tmuxy](https://github.com/flplima/tmuxy#install) 0.1.12 or newer:
-
 ```sh
 tmuxy plugin install flplima/tmuxy-mini
 ```
 
-This is a plugin for [tmuxy](https://github.com/flplima/tmuxy), a GUI for tmux.
+> [!NOTE]
+> This is a plugin for [tmuxy](https://github.com/flplima/tmuxy), a GUI for tmux.
 
 ## use
 
@@ -28,8 +27,6 @@ tmuxy plugin mini status        # which panes are mini
 
 tmuxy plugin config mini scale 0.4   # from 0.25 to 1, the default is 0.5
 ```
-
-A new scale applies to the panes you turn mini after that.
 
 ## license
 
