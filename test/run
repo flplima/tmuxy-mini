@@ -171,8 +171,11 @@ eventually "gc: no hooks left" 0 hooks
 check "gc: the user's hooks are untouched" "$(user_hooks)" "$before"
 
 # --- the files ----------------------------------------------------------------
-timeout 1 sh "$root/bin/stand-in" >"$tmp/stand-in.out" 2>&1 </dev/null
-check "stand-in waits (killed by timeout, status 124) and prints nothing" "$? $(wc -c <"$tmp/stand-in.out" | tr -d ' ')" "124 0"
+# perl, not timeout(1): macOS has none. Its own process group, so the sleep
+# inside goes too. Prints the signal that ended it: 15 when it was waiting.
+ended=$(perl -e '$p = fork; if (!$p) { setpgrp; exec @ARGV } sleep 1; kill "-TERM", $p; waitpid $p, 0; print STDERR $? & 127' \
+  sh -c 'exec sh "$1" >"$2" 2>&1 </dev/null' _ "$root/bin/stand-in" "$tmp/stand-in.out" 2>&1)
+check "stand-in waits (until killed, signal 15) and prints nothing" "$ended $(wc -c <"$tmp/stand-in.out" | tr -d ' ')" "15 0"
 check "no new-window anywhere in the code" "$(grep -rEn 'new-window|neww' bin lib | grep -vcE '^[^:]*:[0-9]+:[[:space:]]*#')" 0
 
 if [ "$fails" -gt 0 ]; then
