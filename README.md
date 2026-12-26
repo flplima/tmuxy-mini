@@ -2,7 +2,7 @@
 
 Fit twice as much in a tmuxy pane
 
-<img src="https://github.com/flplima/tmuxy-mini/raw/98a7621788a878e7b87a1e212d3dff53ffd36439/demo.gif" width="600" alt="Claude Code starts a NestJS server in a narrow pane on the right, and every log line wraps. Asked to turn on tmuxy mini, it redraws the same pane at half the font size: twice the columns and twice the rows in the same space.">
+<img src="https://github.com/flplima/tmuxy-mini/raw/e400519e1f02a491251f1d4710e8d1a02d2e9cee/demo.gif" width="600" alt="Claude Code starts a NestJS server in a narrow pane on the right, and every log line wraps. Asked to turn on tmuxy mini, it redraws the same pane at half the font size: twice the columns and twice the rows in the same space.">
 
 ## install
 
