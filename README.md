@@ -1,52 +1,51 @@
 # tmuxy-mini
 
-Draw a pane at a smaller font. A 30x40 slot shows a 60x80 terminal, and it follows the slot when you resize it.
+See twice as much of a pane, without making it bigger.
+
+![Claude Code starts a NestJS server in a narrow pane on the right, and every log line wraps. Asked to turn on tmuxy mini, it redraws the same pane at half the font size: twice the columns and twice the rows in the same space.](https://github.com/flplima/tmuxy-mini/raw/98a7621788a878e7b87a1e212d3dff53ffd36439/demo.gif)
+
+This is a plugin for [tmuxy](https://github.com/flplima/tmuxy), a GUI for tmux. New here? [Try tmuxy in your browser](https://tmuxy.sh), nothing to install.
+
+## why?
+
+Logs in a narrow pane wrap until you can't read them. tmuxy-mini draws that pane in a smaller font, so a 25x24 pane shows 50x48. The other panes stay as they are.
 
 ## install
 
+With [tmuxy](https://github.com/flplima/tmuxy#install) 0.1.12 or newer:
+
 ```sh
-tmuxy plugin install flplima/tmuxy-mini   # needs tmuxy 0.1.12 or newer
+tmuxy plugin install flplima/tmuxy-mini
 ```
 
 ## use
 
-The pane menu has **Mini view**: it turns the pane mini, or back.
+Open the pane's menu and pick **Plugins → Mini view**. Pick it again to go back.
+
+Or from a shell (your AI agent can do it too):
 
 ```sh
-tmuxy plugin mini on %5       # make %5 mini
-tmuxy plugin mini off %5      # back to full size
-tmuxy plugin mini toggle      # this pane
-tmuxy plugin mini status      # what is mini
-tmuxy plugin mini sync        # follow sizes, clean up (hooks do this for you)
+tmuxy plugin mini               # this pane, on or off
+tmuxy plugin mini on %5         # pane %5
+tmuxy plugin mini off %5
+tmuxy plugin mini status        # which panes are mini
+
+tmuxy plugin config mini scale 0.4   # from 0.25 to 1, the default is 0.5
 ```
 
-Panes are `%N` ids; the default is the pane you run it in.
-
-```sh
-tmuxy plugin config mini scale 0.5   # 0.25 to 1; 0.5 shows twice the columns and rows
-```
-
-A new scale applies to the panes you turn mini from then on.
+A new scale applies to the panes you turn mini after that.
 
 ## how it works
 
-1. A stand-in pane that prints nothing takes the pane's slot. It keeps the slot; the real pane moves to a hidden window (`@tmuxy-window-type hidden`).
-2. The hidden window is sized to the slot divided by the scale, so the program lays out for 60x80.
-3. The stand-in is tagged `@tmuxy-pane-mirror %5`: tmuxy draws %5's screen scaled into the stand-in's box and sends your keys to %5. The pane keeps its id.
-4. While a mini exists, hooks (array index 7300, yours stay) run `mini sync` on layout and size changes. It resizes the hidden windows and cleans up a stand-in whose pane is gone, or a window whose stand-in is gone. The last `off` removes the hooks.
-5. Every change to tmux goes through `tmux run-shell`, never a raw client, which can crash a tmux with tmuxy attached.
+The real pane moves to a hidden window, sized to the slot divided by the scale. A stand-in pane takes its place, and tmuxy draws the real one there and sends it your keys. The program keeps running, and the pane keeps its id.
 
-## good to know
-
-- Closing the stand-in closes the real pane's hidden window, and the program in it.
-- The action runs in a 1-cell popup that closes at once: tmuxy has no action without a surface.
-- Without tmuxy's mirror support (0.1.12), the slot stays blank.
+Closing a mini pane closes the program in it, like any other pane.
 
 ## development
 
 ```sh
-tmuxy plugin install --path .   # a live link: edits apply at once
-./test/run                      # a private tmux server on a throwaway socket
+tmuxy plugin install --path .   # a live link: your edits apply at once
+./test/run                      # runs on a private tmux server, not yours
 ```
 
 ## license
