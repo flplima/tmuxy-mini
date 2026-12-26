@@ -100,6 +100,7 @@ check "on: a stand-in cannot be made mini" "$(mini on "$s" | grep -c 'stand-in')
 bad=$(awk '{ for (i = 1; i <= NF; i++) if ($i == "-S") { print $(i + 2); break } }' "$tmp/raw.log" |
   grep -vxE 'run-shell|display-message|list-panes|list-windows|show-hooks|show-options' | sort -u | tr '\n' ' ')
 check "safety: only reads and run-shell ran raw" "$bad" ''
+check "on: the split and the swap are one command list, so no split is drawn" "$(grep -c 'splitw.*breakp.*swap-pane' "$tmp/raw.log")" 1
 check "safety: it did use run-shell" "$(grep -c 'run-shell' "$tmp/raw.log" | awk '{ print ($1 > 0) ? "yes" : "no" }')" yes
 
 # --- sync follows the slot ----------------------------------------------------

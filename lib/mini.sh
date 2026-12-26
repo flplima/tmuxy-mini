@@ -188,7 +188,7 @@ hooks_remove() {
 # --- on -------------------------------------------------------------------------
 
 mini_on() { # real pane
-  local n=$1 scale s h idx win_id sess_id cols rows hcols hrows active out flag
+  local n=$1 scale s h idx pane_idx win_id sess_id cols rows hcols hrows active out flag
   valid_pane "$n" || die "'$n' is not a pane id (%N)" 2
   scale=$(setting_scale)
   valid_scale "$scale" || die "scale '$scale' is not between 0.25 and 1" 2
@@ -197,40 +197,41 @@ mini_on() { # real pane
   [ -z "$(standin_of "$n")" ] || die "$n is already mini (stand-in $(standin_of "$n"))" 0
   [ "$(pane_fmt "$n" '#{@tmuxy-window-type}')" != hidden ] || die "$n is in a hidden window" 2
 
-  read -r cols rows active win_id sess_id < <(pane_fmt "$n" '#{pane_width} #{pane_height} #{pane_active} #{window_id} #{session_id}')
+  read -r cols rows active pane_idx win_id sess_id < <(pane_fmt "$n" '#{pane_width} #{pane_height} #{pane_active} #{pane_index} #{window_id} #{session_id}')
   [[ $win_id =~ ^@[0-9]+$ ]] || die "no pane $n" 3
   flag=-v
   [ "$rows" -ge 2 ] || flag=-h
   [ "${cols}x${rows}" != "1x1" ] || die "$n is too small to draw as a mini"
 
-  # 1. the stand-in: split beside $n, then break it out into a window of its
-  #    own. Never new-window: it crashes tmux 3.5a.
+  # One command list, so tmuxy never draws a step of it: not the split in
+  # $n's tab, nor the new window untagged (a tab for a moment). In order:
+  # split the stand-in beside $n, break it out to a free index, tag that
+  # window hidden and the stand-in a mirror, swap ($n goes into the hidden
+  # window, the stand-in takes its slot) and size the hidden window to what
+  # the slot shows at this scale. Never new-window: it crashes tmux 3.5a.
+  # The stand-in's id is not known until the list has run: until the break it
+  # is the pane after $n, then the only pane of the hidden window.
   # It starts in $n's folder, so a tab named after the active pane's folder
   # keeps its name once the stand-in is the active pane.
-  out=$(tm_do splitw -d "$flag" -c "$(pane_fmt "$n" '#{pane_current_path}')" -P -F '#{pane_id}' -t "$n" -- "'$MINI_DIR/bin/stand-in'") ||
-    die "could not split $n: $out"
-  s=$(printf '%s\n' "$out" | tail -n 1)
-  valid_pane "$s" || die "could not make the stand-in: $out"
-  # 2. one command list, so tmuxy never sees the new window untagged (it
-  #    would draw and size it as a tab for a moment): break the stand-in out
-  #    to a free index, tag that window hidden, tag the stand-in a mirror,
-  #    swap ($n goes into the hidden window, the stand-in takes its slot)
-  #    and size the hidden window to what the slot shows at this scale.
   idx=$(tm list-windows -t "$sess_id" -F '#{window_index}' | sort -n | tail -n 1)
   idx=$((idx + 1))
   hcols=$(scaled "$cols" "$scale")
   hrows=$(scaled "$rows" "$scale")
   h="$sess_id:$idx"
-  out=$(tm_do breakp -d -s "$s" -n tmuxy-mini -t "$h" \; \
+  out=$(tm_do splitw -d "$flag" -c "$(pane_fmt "$n" '#{pane_current_path}')" -P -F '#{pane_id}' -t "$n" -- "'$MINI_DIR/bin/stand-in'" \; \
+    breakp -d -s "$win_id.$((pane_idx + 1))" -n tmuxy-mini -t "$h" \; \
     set-option -w -t "$h" @tmuxy-window-type hidden \; \
-    set-option -w -t "$h" @tmuxy-mini-of "$s" \; \
+    set-option -w -F -t "$h" @tmuxy-mini-of '#{pane_id}' \; \
     set-option -w -t "$h" @tmuxy-mini-scale "$scale" \; \
-    set-option -p -t "$s" @tmuxy-pane-mirror "$n" \; \
-    swap-pane -d -s "$n" -t "$s" \; \
+    set-option -p -t "$h" @tmuxy-pane-mirror "$n" \; \
+    swap-pane -d -s "$n" -t "$h" \; \
     resize-window -t "$h" -x "$hcols" -y "$hrows") || {
-    tm_do kill-pane -t "$s" >/dev/null || true
-    die "could not move $n out: $out"
+    s=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | head -n 1)
+    [ -z "$s" ] || tm_do kill-pane -t "$s" >/dev/null || true
+    die "could not make $n mini: $out"
   }
+  s=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | head -n 1)
+  valid_pane "$s" || die "could not make the stand-in: $out"
   [ "$active" != 1 ] || tm_must select-pane -t "$s"
 
   hooks_install
