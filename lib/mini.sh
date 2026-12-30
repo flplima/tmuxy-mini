@@ -151,6 +151,69 @@ standin_of() { # a real pane's stand-in, "" when none
   standins | awk -v n="$1" '$2 == n { print $1; exit }'
 }
 
+# --- pane groups ------------------------------------------------------------------
+# A tmuxy pane group is options on its members: @tmuxy-group-id, and
+# @tmuxy-group-pos for the order. The member shown is in the tab, the others in
+# the stash session, and tmuxy switches them with swap-pane. While a pane is
+# mini its stand-in IS the member: it carries those options and what tmuxy arms
+# a member with (remain-on-exit and a pane-died hook, which brings a sibling
+# into the slot when the member ends). What belongs to the program stays on the
+# real pane: @tmuxy-label (`pane send -t <label>` must reach the program),
+# @tmuxy-pane-state, the title.
+
+STASH_SESSION=__tmuxy_stash
+
+group_of() { # a pane's group, "" when it is in none
+  local g
+  g=$(pane_fmt "$1" '#{@tmuxy-group-id}') || return 0
+  [[ $g =~ ^g[0-9]+$ ]] && printf '%s\n' "$g"
+  return 0
+}
+
+# Give every member of a group its place. A member without one is ordered by
+# its pane id, which a stand-in does not share with its pane.
+group_number() { # group
+  local pane i=0 list=()
+  while read -r pane; do
+    [ "$i" = 0 ] || list+=(\;)
+    list+=(set-option -p -t "$pane" @tmuxy-group-pos "$i")
+    i=$((i + 1))
+  done < <(tm list-panes -a -F '#{pane_id} #{@tmuxy-group-id} #{@tmuxy-group-pos}' |
+    awk -v g="$1" '$2 == g && !seen[$1]++ { print ($3 == "" ? 4294967295 : $3), substr($1, 2) }' | sort -n -k1,1 -k2,2 | awk '{ print "%" $2 }')
+  [ "$i" = 0 ] || tm_must "${list[@]}"
+}
+
+# Move what tmuxy arms a member with. Its hook names the pane it is on, so the
+# id in it changes too.
+group_arm_move() { # from, to
+  local from=$1 to=$2 line name value list=()
+  while read -r line; do
+    name=${line%% *}
+    value=${line#* }
+    [[ $value =~ ^(.*[^0-9%])$from([^0-9].*)?$ ]] || continue
+    list+=(set-option -p -t "$to" remain-on-exit on \;
+      set-hook -p -t "$to" "$name" "${BASH_REMATCH[1]}$to${BASH_REMATCH[2]:-}" \;
+      set-hook -pu -t "$from" "$name" \;)
+  done < <(tm show-hooks -p -t "$from" pane-died 2>/dev/null)
+  [ ${#list[@]} -gt 0 ] || return 0
+  tm_must "${list[@]}" set-option -pu -t "$from" remain-on-exit
+}
+
+# A stand-in whose pane is gone. In a group it ends as any member does: its
+# program stops and tmuxy's hook shows a sibling in its slot, where a killed
+# pane would take the slot, and the group's place in the tab, with it.
+standin_end() { # stand-in
+  local dead pid
+  if [ -n "$(group_of "$1")" ] && tm show-hooks -p -t "$1" pane-died 2>/dev/null | grep -q ' '; then
+    read -r dead pid < <(pane_fmt "$1" '#{pane_dead} #{pane_pid}')
+    [ "$dead" != 1 ] || return 0 # tmuxy's hook is closing it
+    if [[ ${pid:-} =~ ^[0-9]+$ ]] && [ "$pid" -gt 1 ]; then
+      kill -TERM -- "-$pid" 2>/dev/null && return 0
+    fi
+  fi
+  tm_do kill-pane -t "$1" >/dev/null || true
+}
+
 # --- hooks -----------------------------------------------------------------------
 
 hooks_installed() {
@@ -188,7 +251,7 @@ hooks_remove() {
 # --- on -------------------------------------------------------------------------
 
 mini_on() { # real pane
-  local n=$1 scale s h idx pane_idx win_id sess_id cols rows hcols hrows active out flag
+  local n=$1 scale s h idx pane_idx win_id sess_id cols rows hcols hrows active out flag group give=() drop=()
   valid_pane "$n" || die "'$n' is not a pane id (%N)" 2
   scale=$(setting_scale)
   valid_scale "$scale" || die "scale '$scale' is not between 0.25 and 1" 2
@@ -196,6 +259,7 @@ mini_on() { # real pane
   [ -z "$(real_of "$n")" ] || die "$n is a mini's stand-in already; use off" 2
   [ -z "$(standin_of "$n")" ] || die "$n is already mini (stand-in $(standin_of "$n"))" 0
   [ "$(pane_fmt "$n" '#{@tmuxy-window-type}')" != hidden ] || die "$n is in a hidden window" 2
+  [ "$(pane_fmt "$n" '#{session_name}')" != "$STASH_SESSION" ] || die "$n is not the member its pane group shows: switch to it first" 2
 
   read -r cols rows active pane_idx win_id sess_id < <(pane_fmt "$n" '#{pane_width} #{pane_height} #{pane_active} #{pane_index} #{window_id} #{session_id}')
   [[ $win_id =~ ^@[0-9]+$ ]] || die "no pane $n" 3
@@ -218,13 +282,24 @@ mini_on() { # real pane
   hcols=$(scaled "$cols" "$scale")
   hrows=$(scaled "$rows" "$scale")
   h="$sess_id:$idx"
+  # In a pane group the stand-in takes $n's place in it, in the same list.
+  group=$(group_of "$n")
+  if [ -n "$group" ]; then
+    group_number "$group"
+    give=(set-option -p -t "$h" @tmuxy-group-id "$group" \;
+      set-option -p -t "$h" @tmuxy-group-pos "$(pane_fmt "$n" '#{@tmuxy-group-pos}')" \;)
+    drop=(set-option -pu -t "$n" @tmuxy-group-id \; set-option -pu -t "$n" @tmuxy-group-pos \;
+      set-option -g @tmuxy-group-rev "mini-$$-$n" \;)
+  fi
   out=$(tm_do splitw -d "$flag" -c "$(pane_fmt "$n" '#{pane_current_path}')" -P -F '#{pane_id}' -t "$n" -- "'$MINI_DIR/bin/stand-in'" \; \
     breakp -d -s "$win_id.$((pane_idx + 1))" -n tmuxy-mini -t "$h" \; \
     set-option -w -t "$h" @tmuxy-window-type hidden \; \
     set-option -w -F -t "$h" @tmuxy-mini-of '#{pane_id}' \; \
     set-option -w -t "$h" @tmuxy-mini-scale "$scale" \; \
     set-option -p -t "$h" @tmuxy-pane-mirror "$n" \; \
+    ${give[@]+"${give[@]}"} \
     swap-pane -d -s "$n" -t "$h" \; \
+    ${drop[@]+"${drop[@]}"} \
     resize-window -t "$h" -x "$hcols" -y "$hrows") || {
     s=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | head -n 1)
     [ -z "$s" ] || tm_do kill-pane -t "$s" >/dev/null || true
@@ -232,6 +307,7 @@ mini_on() { # real pane
   }
   s=$(printf '%s\n' "$out" | grep -E '^%[0-9]+$' | head -n 1)
   valid_pane "$s" || die "could not make the stand-in: $out"
+  [ -z "$group" ] || group_arm_move "$n" "$s"
   [ "$active" != 1 ] || tm_must select-pane -t "$s"
 
   hooks_install
@@ -241,7 +317,7 @@ mini_on() { # real pane
 # --- off ------------------------------------------------------------------------
 
 mini_off() { # a real pane or its stand-in
-  local p=$1 n s active win out
+  local p=$1 n s active win out group pos list
   valid_pane "$p" || die "'$p' is not a pane id (%N)" 2
   pane_exists "$p" || die "no pane $p" 3
   n=$(real_of "$p")
@@ -258,7 +334,20 @@ mini_off() { # a real pane or its stand-in
 
   # $n goes back to the stand-in's slot; the stand-in lands in the hidden
   # window, alone, and goes with it.
-  tm_must swap-pane -d -s "$s" -t "$n"
+  # Its place in a pane group is read now: it may have moved, joined or left
+  # one while it was mini.
+  list=(swap-pane -d -s "$s" -t "$n")
+  group=$(group_of "$s")
+  if [ -n "$group" ]; then
+    group_number "$group"
+    pos=$(pane_fmt "$s" '#{@tmuxy-group-pos}')
+    list+=(\; set-option -p -t "$n" @tmuxy-group-id "$group"
+      \; set-option -p -t "$n" @tmuxy-group-pos "$pos"
+      \; set-option -pu -t "$s" @tmuxy-group-id \; set-option -pu -t "$s" @tmuxy-group-pos
+      \; set-option -g @tmuxy-group-rev "mini-$$-$s")
+  fi
+  tm_must "${list[@]}"
+  [ -z "$group" ] || group_arm_move "$s" "$n"
   [ "$active" != 1 ] || tm_must select-pane -t "$n"
   out=$(tm_do kill-window -t "$win") || true
   # the window is the stand-in's alone now; if tmux held it, kill the pane
@@ -302,7 +391,7 @@ mini_sync() {
         valid_scale "${scale:-}" || scale=$MINI_DEFAULT_SCALE
         size_hidden "$s" "$n" "$scale"
         ;;
-      *) tm_do kill-pane -t "$s" >/dev/null || true ;;
+      *) standin_end "$s" ;;
     esac
   done < <(standins)
   # a hidden window whose stand-in is gone goes, and its pane with it
